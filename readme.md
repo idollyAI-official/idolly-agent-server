@@ -1,194 +1,99 @@
+# Idolly Agent
 
-# idolly-styler
-Easily make unique style images using exist photo!
+Blockchain-related actions are deliberately represented as tickets handed off to the main `USER-BE`. That keeps the public sample easy to audit while still showing where on-chain or wallet actions are triggered in the real product.
 
-# idolly-agent
+## Architecture
 
-## 🎤 What is Idolly Agent Server?
+```mermaid
+flowchart LR
+  USER["User / Fan"]
+  FE["Frontend"]
+  AGENT["Agent"
+  IMAGE["Image Backend"]
+  USERBE["Main USER-BE"]
 
-The Idolly Agent Server create and manage your personalized AI Idols. This server enables dynamic interactions and automated postings to build your idol's influence.
-
-
-## 🚧 How It Works
-
-The server operates through the following user-centered flow. The "Idol Brain" is the core orchestrator.
-```
-User (You)
- ├── Request to Create Idol
- ├── Request to Create Posts (Manual or Automatic via SQS)
- └── Request for Profile Images
-         │
-         ▼
-Idolly Agent Server
- ├── Idol Brain (Orchestrator - LangGraph based)
- │   ├── Idol Creation Workflow (Generates Persona & Profile Pic)
- │   ├── Post Creation Workflow (Automates Content & Image Generation)
- │   └── Manages Personalized Interactions (via Persona)
- │
- ├── Image Generation Service (External)
- │
- └── Automated Posting (SQS Worker -> Post Agent)
-     └── Triggers Post Creation Workflow for automated SNS content
+  USER --> FE
+  FE --> AGENT
+  AGENT --> IMAGE
+  AGENT --> USERBE
 ```
 
-## ✨ Key Features with Examples
+`USER-BE` remains responsible for:
 
-### 1️⃣ Create Your Idol
+- post persistence
+- feed or DM delivery
+- token transfer approval flows
+- on-chain execution
+- downstream service coordination
 
-Generate a unique AI Idol based on your provided information.
+## flows
 
-**API Request Example**
+### 1. Chat Agent
+
+This flow demonstrates how an idol persona responds in session context, keeps a persistent outfit state, and branches into image generation when the user asks for a selfie or photo.
+
+Relevant files:
+
+- [`chat_agent.py`](./chat_agent.py)
+- [`chat_workflow.py`](./chat_workflow.py)
+
+### 2. Post Agent
+
+This flow demonstrates how a short creative brief is turned into:
+
+1. post copy
+2. a final image prompt
+3. generated image assets
+
+Relevant files:
+
+- [`post_agent.py`](./post_agent.py)
+- [`post_workflow.py`](./post_workflow.py)
+
+### 3. Idol-to-Idol Communication
+
+This flow demonstrates how one idol can request actions from another without directly executing wallet or blockchain logic. The agent interprets intent, validates lightweight constraints, and submits an action ticket to `USER-BE`.
+
+Example scenarios:
+
+- Idol A requests a photo from Idol B
+- Idol A requests a token transfer from Idol B
+- Idol A proposes a joint live stream or campaign slot
+
+Relevant file:
+
+- [`idol_collab_agent.py`](./idol_collab_agent.py)
+
+### 4. X Persona Bootstrap
+
+This flow demonstrates how a public social profile can be converted into a lightweight idol persona suitable for chat and content generation.
+
+Relevant file:
+
+- [`persona_bootstrap.py`](./persona_bootstrap.py)
+
+### 5. Auto Post Scheduler
+
+This flow demonstrates how a scheduled brief is turned into a post draft and then handed off to `USER-BE` for publishing.
+
+Relevant file:
+
+- [`auto_post.py`](./auto_post.py)
+
+
+The demo prints one JSON payload covering every included flow.
+
+## Live model wiring
+
+The repository is runnable without secrets, but the code still exposes the same integration shape used in production-style systems:
+
+```python
+import os
+
+from langchain_openai import ChatOpenAI
+
+client = ChatOpenAI(
+    api_key=os.environ["OPENROUTER_API_KEY"],
+    streaming=True,
+)
 ```
-user_input = {
-    name: "Sarah",
-    age: 22,
-    gender: "female",
-    personality: "bright and energetic",
-    specialty: ["dancing", "singing"],
-    background: "Passionate dancer since childhood",
-    // ... other fields like ethnicity, hair_style, fashion_style
-}
-
-idol = create_idol(user_input) // POST /v1/idols
-
-response = {
-    bio: idol.bio,  // Automatically generated bio
-    profile_image: idol.profile_image_base64  // Generated profile image
-}
-```
-
-**🤖 Idol Creation Workflow (`llm/workflows/idol_creation_graph.py`)**
-
-*   **State (`State` TypedDict):** Manages `idol_info`, `bio`, and `profile_pic_base64`.
-*   **Nodes:**
-    *   `generate_bio_node`: An LLM takes the `idol_info` and crafts a concise bio reflecting the idol's persona.
-    *   `generate_image_node`:
-        1.  Another LLM call generates a detailed image prompt based on the idol's appearance attributes (`ethnicity`, `hair_style`, etc.).
-        2.  The `generate_image` tool is then called with this prompt to produce the profile picture.
-*   **Flow:** `START` → `generate_bio_node` → `generate_image_node` → `END`.
-*   **Output:** The generated `bio` and `profile_pic_base64` are returned.
-
-### 2️⃣ Manual Post Creation
-
-Create tailored posts with custom images generated by AI based on your specified concept and the idol's persona.
-
-**API Request Example (Pseudo-code):**
-```
-manual_post_request = {
-    idol_id: "idol456",
-    post_content: "Had so much fun at practice today!",
-    image_prompt: "Idol practicing dance moves", // User's initial idea for the image
-    image_count: 2,
-    profile_pic: ""
-}
-
-post = create_manual_post(manual_post_request) // POST /v1/posts/manual
-
-response = {
-    post_content: post.final_content,
-    images: post.generated_images_base64, // List of {image, seed}
-    final_image_prompt: post.image_prompt // The detailed prompt generated by the workflow
-}
-```
-
-**🤖 Behind the Scenes: Post Creation Workflow (`llm/workflows/post_creation_graph.py`)**
-
-*   **State (`State` TypedDict):** Tracks `messages`, `content` (original post), `image_prompt` (user's initial), `image_count`, `final_content`, `final_image_prompt`, `images`, `profile_pic_url` (for ReActor/Face Transfer), and crucially, `idol_persona` (fetched from Milvus, containing details like appearance, fashion style, personality).
-*   **Nodes:**
-    *   `refine_content_node`: (Currently passes through original content) Intended to refine the post text to match the idol's voice.
-    *   `generate_image_prompt_node`: This is a key step. An LLM combines:
-        1.  The post's `content`.
-        2.  The user's initial `image_prompt`.
-        3.  The detailed `idol_persona` (e.g., "Name: Sarah, Gender: female, Hair Style: long brown, Fashion Style: casual, energetic").
-        The LLM then generates a rich, descriptive prompt for the image generation tool, ensuring the image aligns with both the post and the idol's established look and feel.
-    *   `generate_images_node`: Calls the `generate_image` tool with the `final_image_prompt` and `profile_pic_url` (if face transfer is enabled).
-*   **Flow:** `START` → `refine_content_node` → `generate_image_prompt_node` → `generate_images_node` → `END`.
-*   **Output:** The (potentially refined) `post_content`, a list of `images` (base64 + seed), and the `final_image_prompt` used.
-
-### 3️⃣ Automatic Post Management
-
-Enable AI to automatically create and post daily content matching your Idol's persona and style. Settings are configured via an API, and posts are generated by an SQS worker.
-
-**API Request Example for Settings (Pseudo-code):**
-```
-auto_post_settings = {
-    idol_id: "idol456",
-    enable_auto_post: true,
-    daily_post_limit: 3,
-    auto_post_contents: ["energetic and cheerful daily life", "dance practice moments"] // Themes/ideas for auto-posts
-}
-
-update_auto_post_settings(auto_post_settings) // PUT /v1/post-agent/settings
-
-response = {"detail": "Automatic posting settings updated!"}
-```
-**🤖 Behind the Scenes: Automated Posting (`workers/sqs_worker.py` & `services/auto_post_service.py`)**
-*   An SQS message (containing `user_id`, `idol_id`, `post_id`) triggers the `PostSqsWorker`.
-*   The worker calls `process_auto_post` in `auto_post_service.py`.
-*   This service fetches the idol's persona and auto-post settings (like `auto_post_contents`) from Milvus.
-*   It then **utilizes the same `PostCreationGraph`** as manual posting.
-    *   The `content` for the post is derived (e.g., selected from `auto_post_contents` or generated by another LLM based on the idol's persona).
-    *   The initial `image_prompt` is also generated based on the idol's persona and the chosen content theme.
-*   The generated post and images are saved, and a callback is made to the User Server.
-
-## 🧠 Idol Brain (Orchestrator)
-
-The "Idol Brain" is the central intelligence of the Idolly Agent Server, orchestrating complex AI tasks.
-
-### 1. Idol Creation Workflow (`llm/workflows/idol_creation_graph.py`)
-   This graph manages the creation of a new AI idol.
-   - **Input:** User-provided idol characteristics (name, age, personality, appearance details, etc.).
-   - **Key Nodes:**
-     - `generate_bio_node`: An LLM crafts an engaging biography based on the input characteristics.
-     - `generate_image_node`:
-       1.  An LLM generates a descriptive image prompt focusing on a profile picture, using the idol's appearance details (ethnicity, hair style, color, fashion).
-       2.  This prompt is then fed to the `generate_image` tool (interfacing with `IMAGE_SERVER_URL`) to create the idol's profile image.
-   - **Output:** A structured response containing the generated `bio` and the `profile_pic_base64`.
-   - **State Management:** The graph's state tracks `idol_info`, `bio`, and `profile_pic_base64` as they are processed.
-
-### 2. Post Creation Workflow (`llm/workflows/post_creation_graph.py`)
-   This graph handles the generation of social media posts, including text and images. It's used for both manual and automated posts.
-   - **Input:**
-     - For manual posts: Original post content, initial image prompt idea, image count, idol's profile picture URL (for potential face transfer).
-     - For automatic posts: Themes/content ideas, idol's profile picture URL.
-     - For both: The `idol_persona` is fetched from Milvus (containing rich details about the idol's appearance, style, personality).
-   - **Key Nodes:**
-     - `refine_content_node`: (Currently a pass-through) Designed to adjust the post text to better fit the idol's established voice and persona.
-     - `generate_image_prompt_node`: A critical LLM-powered node. It synthesizes the post's textual content, any user-provided image ideas, and the comprehensive `idol_persona` to create a highly detailed and contextually relevant image prompt. This ensures images are not generic but are tailored to the specific idol and the message of the post.
-     - `generate_images_node`: Invokes the `generate_image` tool using the refined prompt from the previous step.
-   - **Output:** Finalized post content, a list of generated images (base64 encoded), and the final image prompt used.
-   - **State Management:** The graph's state tracks all inputs, intermediate values like the `final_image_prompt`, and outputs like `images` and `final_content`.
-
-### Other LLM Utilities (`services/chain_service.py`)
-   Beyond the core LangGraph workflows, the server also provides an endpoint (`/v1/chains/process`) for more direct, single-purpose LLM calls, such as:
-   - Generating detailed backstories (`BACK_STORY`).
-   - Crafting image prompts based on simpler inputs (`IMAGE_PROMPT`).
-
-### User Memory
-- The idol's persona, created attributes, generated bio, and post history are stored in Milvus.
-- This data, especially the `idol_persona`, is fed back into the LangGraph workflows (like `PostCreationGraph`) to ensure consistency and personalization in content generation.
-
-### Role-play
-- the `idol_persona` stored in Milvus (including background story, personality) forms the basis for enabling immersive role-play interactions.
-
-## 🔧 Monitoring and Tracing
-- The system is configured to use **LangSmith** (`LANGSMITH_TRACING = True`) for tracing the execution of Langchain and LangGraph components, which is invaluable for debugging and observing the LLM calls and data flow within the graphs.
-
-## 🚀 What Experience Can Users Expect?
-
-- Effortlessly create and customize your own AI Idol with rich personas and unique visuals.
-- Conveniently manage daily posts, with options for both manual control and AI-driven automation that respects the idol's character.
-- Enjoy personalized interactions and strengthen the bond between fans and idols, as content is generated with the idol's specific traits in mind.
-
-## 🔮 Future Developments
-
-The Idolly Agent Server plans to expand by:
-
-- Automating video content creation.
-- Adding personalized recommendation and analytics features.
-- MCP implementation
-
-## 📚 Learn More
-
-Visit [idolly.ai Official Website](https://idolly.ai).
-
