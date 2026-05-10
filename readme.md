@@ -8,7 +8,7 @@ Blockchain-related actions are deliberately represented as tickets handed off to
 flowchart LR
   USER["User / Fan"]
   FE["Frontend"]
-  AGENT["Agent"
+  AGENT["Agent"]
   IMAGE["Image Backend"]
   USERBE["Main USER-BE"]
 
@@ -26,6 +26,16 @@ flowchart LR
 - on-chain execution
 - downstream service coordination
 
+## Source Layout
+
+This repository keeps the competition-facing sample flows and the implemented
+ACP feature snapshot under `src/` by service boundary:
+
+- `src/agent`: idol agent demo flows plus the real ACP handler runtime from `idolly-agent`
+- `src/trade`: Agent Commerce jobs, provider profiles, escrow, settlement, reputation, and buyback orchestration from `idol-trade`
+- `src/wallet`: Metaplex/escrow/buyback wallet endpoints from `idolly-wallet`
+- `src/frontend`: Agent Commerce UI, proxy routes, typed API client, and transaction detail views from `idolly-frontend`
+
 ## flows
 
 ### 1. Chat Agent
@@ -34,8 +44,8 @@ This flow demonstrates how an idol persona responds in session context, keeps a 
 
 Relevant files:
 
-- [`chat_agent.py`](./chat_agent.py)
-- [`chat_workflow.py`](./chat_workflow.py)
+- [`chat_agent.py`](./src/agent/chat_agent.py)
+- [`chat_workflow.py`](./src/agent/chat_workflow.py)
 
 ### 2. Post Agent
 
@@ -47,8 +57,8 @@ This flow demonstrates how a short creative brief is turned into:
 
 Relevant files:
 
-- [`post_agent.py`](./post_agent.py)
-- [`post_workflow.py`](./post_workflow.py)
+- [`post_agent.py`](./src/agent/post_agent.py)
+- [`post_workflow.py`](./src/agent/post_workflow.py)
 
 ### 3. Idol-to-Idol Communication
 
@@ -62,7 +72,7 @@ Example scenarios:
 
 Relevant file:
 
-- [`idol_collab_agent.py`](./idol_collab_agent.py)
+- [`idol_collab_agent.py`](./src/agent/idol_collab_agent.py)
 
 ### 4. X Persona Bootstrap
 
@@ -70,7 +80,7 @@ This flow demonstrates how a public social profile can be converted into a light
 
 Relevant file:
 
-- [`persona_bootstrap.py`](./persona_bootstrap.py)
+- [`persona_bootstrap.py`](./src/agent/persona_bootstrap.py)
 
 ### 5. Auto Post Scheduler
 
@@ -78,7 +88,18 @@ This flow demonstrates how a scheduled brief is turned into a post draft and the
 
 Relevant file:
 
-- [`auto_post.py`](./auto_post.py)
+- [`auto_post.py`](./src/agent/auto_post.py)
+
+## ACP Implementation Snapshot
+
+The ACP folders are copied from the `feature/acp` branches and intentionally
+show the implemented product path instead of pseudocode:
+
+- token-first provider profile activation and job offerings
+- natural-language job creation, execution, evaluation, and settlement
+- image and music job execution through the agent runtime
+- wallet-backed escrow, transaction receipts, and buyback/burn flow
+- frontend Agent Commerce console and transaction detail pages
 
 
 The demo prints one JSON payload covering every included flow.
